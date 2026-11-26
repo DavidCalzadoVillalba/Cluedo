@@ -1,9 +1,12 @@
 package es.us.dp1.L5_5_26_27.cluedo.game;
 
+import static es.us.dp1.L5_5_26_27.cluedo.user.AuthorityConstants.ADMIN;
+
 import java.util.List;
 import java.util.Random;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -49,6 +52,7 @@ public class GameService {
 
 	private static final String CODE_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 	private static final int CODE_LENGTH = 6;
+	private static final Set<Integer> ALLOWED_TURN_DURATIONS = Set.of(30, 60, 90, 120, 150);
 
 	private final GameRepository gameRepository;
 	private final PlayerRepository playerRepository;
@@ -88,6 +92,11 @@ public class GameService {
 
 	@Transactional
 	public Game createGame(String name, Integer maxPlayers, CharacterType character) {
+		return createGame(name, maxPlayers, character, 60);
+	}
+
+	@Transactional
+	public Game createGame(String name, Integer maxPlayers, CharacterType character, Integer turnDurationSeconds) {
 		String roomName = name == null ? "" : name.trim();
 		if (roomName.length() < 3 || roomName.length() > 40) {
 			throw new InvalidGameNameException();
@@ -98,6 +107,9 @@ public class GameService {
 		if (character == null) {
 			throw new CharacterSelectionRequiredException();
 		}
+		if (turnDurationSeconds == null || !ALLOWED_TURN_DURATIONS.contains(turnDurationSeconds)) {
+			throw new IllegalArgumentException("El tiempo por turno debe ser 30, 60, 90, 120 o 150 segundos");
+		}
 		if (gameRepository.existsByNameIgnoreCaseAndStatus(roomName, GameStatus.WAITING)) {
 			throw new DuplicateGameNameException();
 		}
@@ -107,6 +119,7 @@ public class GameService {
 		Game game = new Game();
 		game.setName(roomName);
 		game.setMaxPlayers(maxPlayers);
+		game.setTurnDurationSeconds(turnDurationSeconds);
 		game.setStatus(GameStatus.WAITING);
 		game.setCode(generateCode());
 		game.setHost(host);
@@ -125,7 +138,7 @@ public class GameService {
 	@Transactional(readOnly = true)
 	public List<ActiveGameResponse> getAllGamesForAdministration() {
 		User current = userService.findCurrentUser();
-		if (!current.hasAuthority("ADMIN")) {
+		if (!current.hasAuthority(ADMIN)) {
 			throw new AccessDeniedException("Necesitas el Rol de Administrador para consultar la lista de partidas");
 		}
 		return gameRepository.findAll().stream().map(ActiveGameResponse::from).toList();

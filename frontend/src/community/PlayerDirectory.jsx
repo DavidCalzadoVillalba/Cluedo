@@ -10,7 +10,12 @@ import {
     FaUsers,
 } from "react-icons/fa";
 import { CHARACTER_IMAGES } from "../game/gameConstants";
-import { getCommunityUsers } from "../services/community";
+import useAuth from "../hooks/useAuth";
+import { PLAYER } from "../constants/authorityConstants";
+import {
+    acceptFriendRequest, getCommunityUsers, getFriendships, rejectFriendRequest, removeFriend, sendFriendRequest,
+} from "../services/community";
+import FriendshipPanel from "./FriendshipPanel";
 import "./playerDirectory.css";
 
 const PAGE_SIZE = 6;
@@ -22,6 +27,11 @@ function resolveAvatar(avatar) {
 }
 
 export default function PlayerDirectory() {
+    const { username, roles } = useAuth();
+    const [friendships, setFriendships] = useState(null);
+    const [busyUser, setBusyUser] = useState(null);
+    const [friendError, setFriendError] = useState("");
+    const [notice, setNotice] = useState("");
     const [users, setUsers] = useState([]);
     const [page, setPage] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
@@ -57,6 +67,89 @@ export default function PlayerDirectory() {
             mounted = false;
         };
     }, [page, activeSearch]);
+
+    useEffect(() => {
+        if (!username) return;
+        let mounted = true;
+        setFriendships(null);
+        setFriendError("");
+        getFriendships()
+            .then((items) => {
+                if (mounted) setFriendships(items);
+            })
+            .catch(() => {
+                if (mounted) setFriendError("No se han podido cargar las solicitudes de amistad.");
+            });
+        return () => { mounted = false; };
+    }, [username]);
+
+    async function changeFriendship(name, change, successMessage, errorMessage) {
+        setBusyUser(name);
+        setFriendError("");
+        setNotice("");
+        try {
+            await change();
+            setNotice(successMessage);
+        } catch (error) {
+            setFriendError(error.response?.data?.message || errorMessage);
+            try {
+                setFriendships(await getFriendships());
+            } catch {
+                // Conservamos las relaciones que ya se habían cargado.
+            }
+        } finally {
+            setBusyUser(null);
+        }
+    }
+
+    function handleFriendRequest(user) {
+        return changeFriendship(user.username, async () => {
+            const request = await sendFriendRequest(user.id);
+            setFriendships((items) => [request, ...items]);
+        }, `Solicitud enviada a ${user.username}.`, "No se ha podido enviar la solicitud.");
+    }
+
+    function handleAccept(item) {
+        return changeFriendship(item.sender, async () => {
+            await acceptFriendRequest(item.id);
+            setFriendships((items) => items.map((relation) =>
+                relation.id === item.id ? { ...relation, status: "ACCEPTED" } : relation));
+        }, `Solicitud de ${item.sender} aceptada.`, "No se ha podido aceptar la solicitud.");
+    }
+
+    function handleReject(item) {
+        return changeFriendship(item.sender, async () => {
+            await rejectFriendRequest(item.id);
+            setFriendships((items) => items.filter((relation) => relation.id !== item.id));
+        }, `Solicitud de ${item.sender} rechazada.`, "No se ha podido rechazar la solicitud.");
+    }
+
+    function handleRemove(item, name) {
+        if (!window.confirm(`¿Eliminar la amistad con ${name}?`)) return;
+
+        return changeFriendship(name, async () => {
+            await removeFriend(item.id);
+            setFriendships((items) => items.filter((relation) => relation.id !== item.id));
+        }, `Amistad con ${name} eliminada.`, "No se ha podido eliminar la amistad.");
+    }
+
+    function friendshipAction(user) {
+        if (!friendships || user.username === username) return null;
+        const relation = friendships.find((item) =>
+            item.sender === user.username || item.recipient === user.username);
+        if (relation) {
+            if (relation.status === "ACCEPTED") return <small>Amigos</small>;
+            return <small>{relation.sender === username ? "Solicitud pendiente" : "Solicitud recibida"}</small>;
+        }
+        if (!roles.includes(PLAYER)) return null;
+        return (
+            <button type="button" className="community-add-friend"
+                aria-label={`Añadir a ${user.username} como amigo`}
+                disabled={busyUser !== null} onClick={() => handleFriendRequest(user)}>
+                {busyUser === user.username ? "Enviando…" : "Añadir amigo"}
+            </button>
+        );
+    }
 
     function handleSearchSubmit(event) {
         event.preventDefault();
@@ -110,6 +203,19 @@ export default function PlayerDirectory() {
                     </button>
                 </form>
 
+                {friendships && (
+                    <FriendshipPanel
+                        friendships={friendships}
+                        username={username}
+                        busy={busyUser !== null}
+                        onAccept={handleAccept}
+                        onReject={handleReject}
+                        onRemove={handleRemove}
+                    />
+                )}
+                {notice && <p role="status">{notice}</p>}
+                {friendError && <p className="community-error" role="alert">{friendError}</p>}
+
                 {loading ? (
                     <p className="community-message" role="status">Cargando usuarios…</p>
                 ) : null}
@@ -147,9 +253,10 @@ export default function PlayerDirectory() {
                                             </div>
                                         )}
                                     </div>
-                                    <span className="community-username" title={user.username}>
-                                        {user.username}
-                                    </span>
+                                    <div className="community-user-info">
+                                        <span className="community-username" title={user.username}>{user.username}</span>
+                                        {friendshipAction(user)}
+                                    </div>
                                 </article>
                             );
                         })}
